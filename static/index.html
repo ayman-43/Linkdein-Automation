@@ -1,74 +1,215 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Faheem's LinkedIn AI</title>
+    <title>Faheem's LinkedIn AI — Outreach Intelligence</title>
+    <meta name="description" content="AI-powered LinkedIn outreach system with personalized messaging, context windows, and curated templates">
     <link rel="stylesheet" href="/static/style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
     <div class="app-container">
-        <!-- Sidebar -->
-        <aside class="sidebar glass-effect">
-            <div class="sidebar-header">
-                <h2><i class="fa-solid fa-robot"></i> Agent Hub</h2>
+
+        <!-- Left Sidebar — Navigation -->
+        <aside class="sidebar glass-panel" id="sidebar">
+            <div class="sidebar-brand">
+                <div class="brand-icon">
+                    <i class="fa-solid fa-bolt"></i>
+                </div>
+                <div>
+                    <h2>LinkedIn AI</h2>
+                    <span class="brand-tagline">Data &rarr; Signals</span>
+                </div>
             </div>
-            
-            <div class="action-buttons">
-                <button id="btn-suggestions" class="btn primary-btn">
-                    <i class="fa-solid fa-lightbulb"></i> Daily Suggestions
+
+            <nav class="sidebar-nav">
+                <button class="nav-item active" data-tab="connection-texts" id="nav-connection-texts">
+                    <div class="nav-icon"><i class="fa-solid fa-comments"></i></div>
+                    <div class="nav-label">
+                        <span class="nav-title">Connection Texts</span>
+                        <span class="nav-desc">25 AI recommendations</span>
+                    </div>
+                    <span class="nav-badge" id="badge-texts">-</span>
                 </button>
-                <button id="btn-analyze" class="btn secondary-btn">
-                    <i class="fa-solid fa-chart-pie"></i> Analyze DMs
+
+                <button class="nav-item" data-tab="curated-texts" id="nav-curated-texts">
+                    <div class="nav-icon"><i class="fa-solid fa-pen-fancy"></i></div>
+                    <div class="nav-label">
+                        <span class="nav-title">Curated Texts</span>
+                        <span class="nav-desc">25 personal templates</span>
+                    </div>
+                    <span class="nav-badge" id="badge-curated">-</span>
                 </button>
-                <button id="btn-voice" class="btn secondary-btn">
-                    <i class="fa-solid fa-microphone-lines"></i> View Voice Profile
+
+                <button class="nav-item" data-tab="connection-requests" id="nav-connection-requests">
+                    <div class="nav-icon"><i class="fa-solid fa-user-plus"></i></div>
+                    <div class="nav-label">
+                        <span class="nav-title">Connection Requests</span>
+                        <span class="nav-desc">25 prospect intros</span>
+                    </div>
+                    <span class="nav-badge" id="badge-requests">-</span>
                 </button>
-            </div>
-            
+
+                <button class="nav-item" data-tab="chat" id="nav-chat">
+                    <div class="nav-icon"><i class="fa-solid fa-robot"></i></div>
+                    <div class="nav-label">
+                        <span class="nav-title">Agent Chat</span>
+                        <span class="nav-desc">Talk to the AI</span>
+                    </div>
+                </button>
+            </nav>
+
             <div class="sidebar-footer">
                 <div class="status-indicator">
                     <span class="dot pulse"></span>
                     <span>System Online</span>
                 </div>
-            </div>
-        </aside>
-
-        <!-- Main Chat Area -->
-        <main class="chat-container glass-effect">
-            <header class="chat-header">
-                <h1>LinkedIn Outreach Assistant</h1>
-                <p>Data &rarr; Signals</p>
-            </header>
-            
-            <div id="chat-messages" class="messages-area">
-                <!-- Welcome Message -->
-                <div class="message ai-message fade-in">
-                    <div class="avatar"><i class="fa-solid fa-brain"></i></div>
-                    <div class="message-content">
-                        <p>Hi Faheem. I'm ready to help you convert data into signals and book more meetings. What would you like to do today?</p>
-                        <div class="suggestion-chips">
-                            <span class="chip" onclick="document.getElementById('chat-input').value='Suggest people to contact'; document.getElementById('send-btn').click();">Suggest people to contact</span>
-                            <span class="chip" onclick="document.getElementById('chat-input').value='Analyze patterns'; document.getElementById('send-btn').click();">Analyze patterns</span>
-                        </div>
+                <div class="sidebar-stats">
+                    <div class="stat-item">
+                        <span class="stat-value" id="stat-people">0</span>
+                    <span class="stat-label">People</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-value" id="stat-dms">0</span>
+                    <span class="stat-label">Ref DMs</span>
                     </div>
                 </div>
             </div>
-            
-            <div class="input-area">
-                <div class="input-wrapper glass-effect">
-                    <textarea id="chat-input" placeholder="Message the agent..." rows="1" autofocus></textarea>
-                    <button id="send-btn" class="send-btn"><i class="fa-solid fa-paper-plane"></i></button>
+        </aside>
+
+        <!-- Center Panel — Main Content -->
+        <main class="main-panel glass-panel" id="main-panel">
+
+            <!-- Tab: Connection Texts -->
+            <section class="tab-content active" id="tab-connection-texts">
+                <header class="tab-header">
+                    <div>
+                        <h1><i class="fa-solid fa-comments"></i> Connection Texts</h1>
+                        <p class="tab-subtitle">AI-generated personalized messages for your existing connections</p>
+                    </div>
+                    <button class="btn-generate" id="btn-gen-texts" onclick="generateConnectionTexts()">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> Generate 25
+                    </button>
+                </header>
+                <div class="cards-grid" id="grid-connection-texts">
+                    <div class="empty-state">
+                        <i class="fa-solid fa-paper-plane"></i>
+                        <h3>Ready to generate</h3>
+                        <p>Click "Generate 25" to create personalized messages for your connections</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Tab: Curated Texts -->
+            <section class="tab-content" id="tab-curated-texts">
+                <header class="tab-header">
+                    <div>
+                        <h1><i class="fa-solid fa-pen-fancy"></i> Curated Texts</h1>
+                        <p class="tab-subtitle">Your personally crafted message templates</p>
+                    </div>
+                    <button class="btn-generate" id="btn-add-curated" onclick="showAddCuratedForm()">
+                        <i class="fa-solid fa-plus"></i> Add Template
+                    </button>
+                </header>
+
+                <!-- Add/Edit Form (hidden by default) -->
+                <div class="curated-form glass-card" id="curated-form" style="display:none;">
+                    <h3 id="curated-form-title">New Curated Text</h3>
+                    <input type="hidden" id="curated-edit-id" value="">
+                    <div class="form-row">
+                        <input type="text" id="curated-title" placeholder="Template title (e.g., 'Data Founders Hook')" class="form-input">
+                    </div>
+                    <div class="form-row">
+                        <textarea id="curated-message" placeholder="Message template... Use {name}, {company}, {title} as placeholders" class="form-textarea" rows="5"></textarea>
+                    </div>
+                    <div class="form-row-split">
+                        <input type="text" id="curated-industry" placeholder="Target industry" class="form-input">
+                        <input type="text" id="curated-role" placeholder="Target role" class="form-input">
+                        <input type="text" id="curated-tags" placeholder="Tags (comma-sep)" class="form-input">
+                    </div>
+                    <div class="form-actions">
+                        <button class="btn-save" onclick="saveCuratedText()"><i class="fa-solid fa-check"></i> Save</button>
+                        <button class="btn-cancel" onclick="hideCuratedForm()"><i class="fa-solid fa-xmark"></i> Cancel</button>
+                    </div>
+                </div>
+
+                <div class="cards-grid" id="grid-curated-texts">
+                    <div class="empty-state">
+                        <i class="fa-solid fa-pen-fancy"></i>
+                        <h3>No curated texts yet</h3>
+                        <p>Add your first message template to get started</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Tab: Connection Requests -->
+            <section class="tab-content" id="tab-connection-requests">
+                <header class="tab-header">
+                    <div>
+                        <h1><i class="fa-solid fa-user-plus"></i> Connection Requests</h1>
+                        <p class="tab-subtitle">AI-generated intro notes for new prospects</p>
+                    </div>
+                    <button class="btn-generate" id="btn-gen-requests" onclick="generateConnectionRequests()">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> Generate 25
+                    </button>
+                </header>
+                <div class="cards-grid" id="grid-connection-requests">
+                    <div class="empty-state">
+                        <i class="fa-solid fa-user-plus"></i>
+                        <h3>Ready to generate</h3>
+                        <p>Click "Generate 25" to create personalized connection request notes</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Tab: Chat -->
+            <section class="tab-content" id="tab-chat">
+                <header class="tab-header">
+                    <div>
+                        <h1><i class="fa-solid fa-robot"></i> Agent Chat</h1>
+                        <p class="tab-subtitle">Talk directly to the AI agent</p>
+                    </div>
+                </header>
+                <div id="chat-messages" class="chat-messages">
+                    <div class="message ai-message fade-in">
+                        <div class="chat-avatar"><i class="fa-solid fa-brain"></i></div>
+                        <div class="message-content">
+                            <p>Hi Faheem. I'm ready to help you convert data into signals. What would you like to do today?</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="chat-input-area">
+                    <div class="chat-input-wrapper glass-card">
+                        <textarea id="chat-input" placeholder="Message the agent..." rows="1" autofocus></textarea>
+                        <button id="send-btn" class="send-btn" onclick="sendChatMessage()"><i class="fa-solid fa-paper-plane"></i></button>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Right Panel — Context Window -->
+        <aside class="context-panel glass-panel" id="context-panel">
+            <div class="context-header">
+                <h2><i class="fa-solid fa-microscope"></i> Context Window</h2>
+                <button class="context-close" onclick="closeContextPanel()"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+
+            <div class="context-body" id="context-body">
+                <div class="context-empty">
+                    <i class="fa-solid fa-diagram-project"></i>
+                    <h3>AI Reasoning</h3>
+                    <p>Click any suggestion card to see the full AI reasoning chain, web research, and pattern matching details</p>
                 </div>
             </div>
-        </main>
+        </aside>
     </div>
-    
+
     <script src="/static/script.js"></script>
 </body>
 </html>

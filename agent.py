@@ -2,18 +2,37 @@
 LinkedIn Automation Agent
 Analyzes reference DMs, learns patterns, and suggests daily outreach
 Powered by Faheem's authentic voice and outreach philosophy
+
+Features:
+1. 25 connection text recommendations
+2. 25 personally curated text matching
+3. Context window builder (per-person AI reasoning)
+4. 25 connection request recommendations
 """
 import json
+import concurrent.futures
+from openai import OpenAI
 from supabase_database import SupabaseLinkedInDatabase
-from config import OPENAI_API_KEY
+from config import (
+    OPENAI_API_KEY, OPENROUTER_API_KEY, OPENROUTER_MODEL,
+    MAX_CONNECTION_TEXTS, MAX_CONNECTION_REQUESTS, MAX_CURATED_TEXTS
+)
 from faheem_voice import FAHEEM_VOICE_PROFILE, TARGET_PATTERNS
+from web_search import get_company_context
 
 class LinkedInAgent:
     def __init__(self):
         self.db = SupabaseLinkedInDatabase()
         self.voice_profile = FAHEEM_VOICE_PROFILE
         
-        self.system_prompt = """You are Faheem's LinkedIn outreach agent. 
+        self.llm_client = OpenAI(
+            base_url="https://openrouter.ai/api/v1",
+            api_key=OPENROUTER_API_KEY if OPENROUTER_API_KEY and OPENROUTER_API_KEY != "your-openrouter-key" else "dummy-key"
+        )
+        self.model = OPENROUTER_MODEL
+        
+        # System prompt for connection texts (existing connections)
+        self.system_prompt_connection = """You are Faheem's LinkedIn outreach agent. 
 Your job is to generate personalized messages that sound authentic to Faheem's voice.
 
 Key principles (High-Conversion SPIN/Challenger approach):
@@ -32,6 +51,247 @@ Message structure:
 
 Tone: Genuine. Curious. Early-stage. Problem-focused not product-focused.
 """
+        
+        # System prompt for connection requests (new prospects)
+        self.system_prompt_request = """You are Faheem's LinkedIn connection request agent.
+Your job is to write SHORT connection request notes (max 300 characters) that get accepted.
+
+Key principles:
+1. Ultra-brief: Connection requests have a character limit. Keep under 300 chars.
+2. Specific Reference: Mention ONE thing about their work/company that caught your eye.
+3. Common Ground: Show a shared interest or complementary skill.
+4. No Pitch: Don't sell anything. Just establish common ground.
+5. Warm Tone: "Hey [name]" not "Dear [name]"
+
+Structure:
+- Line 1: Why you noticed them (specific reference)
+- Line 2: What you have in common or why connecting makes sense
+- No closing signature needed (LinkedIn adds it)
+
+Tone: Casual. Warm. Specific. No pitch.
+"""
+    
+    # ─────────────────────────────────────────────
+    # Feature #1: 25 Connection Text Recommendations
+    # ─────────────────────────────────────────────
+    
+    def generate_connection_texts(self, num_suggestions=25):
+        """Generate personalized texts for existing connections"""
+        return self._generate_suggestions(
+            num_suggestions=num_suggestions,
+            connection_status="connection",
+            suggestion_type="connection_text",
+            system_prompt=self.system_prompt_connection
+        )
+    
+    # ─────────────────────────────────────────────
+    # Feature #2: 25 Personally Curated Texts
+    # ─────────────────────────────────────────────
+    
+    def get_curated_suggestions(self, num_suggestions=25):
+        """Match curated text templates to people based on industry/role"""
+        curated_texts = self.db.get_curated_texts(active_only=True)
+        people = self.db.get_all_people(connection_status="connection")
+        
+        if not curated_texts:
+            return {"curated_texts": [], "matched_suggestions": [], "message": "No curated texts found. Add some from the UI."}
+        
+        if not people:
+            return {"curated_texts": curated_texts, "matched_suggestions": [], "message": "No connections in database to match."}
+        
+        # Match curated texts to people
+        matched = []
+        for text in curated_texts[:num_suggestions]:
+            # Find best matching person based on industry/role
+            best_match = self._match_curated_to_person(text, people)
+            if best_match:
+                matched.append({
+                    "curated_text_id": text.get('id'),
+                    "template_title": text.get('title'),
+                    "template_message": text.get('message_template'),
+                    "target_industry": text.get('target_industry', ''),
+                    "target_role": text.get('target_role', ''),
+                    "tags": text.get('tags', ''),
+                    "usage_count": text.get('usage_count', 0),
+                    "matched_person": {
+                        "person_id": best_match.get('id'),
+                        "name": best_match.get('name'),
+                        "title": best_match.get('title'),
+                        "company": best_match.get('company'),
+                        "industry": best_match.get('industry')
+                    }
+                })
+        
+        return {
+            "curated_texts": curated_texts,
+            "matched_suggestions": matched,
+            "total_templates": len(curated_texts),
+            "total_matched": len(matched)
+        }
+    
+    def _match_curated_to_person(self, curated_text, people):
+        """Find the best person match for a curated text template"""
+        target_industry = (curated_text.get('target_industry') or '').lower()
+        target_role = (curated_text.get('target_role') or '').lower()
+        
+        best_match = None
+        best_score = 0
+        
+        for person in people:
+            score = 0
+            person_industry = (person.get('industry') or '').lower()
+            person_title = (person.get('title') or '').lower()
+            
+            # Industry match
+            if target_industry and person_industry:
+                if target_industry in person_industry or person_industry in target_industry:
+                    score += 3
+                elif any(word in person_industry for word in target_industry.split()):
+                    score += 1
+            
+            # Role match
+            if target_role and person_title:
+                if target_role in person_title or person_title in target_role:
+                    score += 3
+                elif any(word in person_title for word in target_role.split()):
+                    score += 1
+            
+            # Prefer people not recently contacted
+            if not person.get('last_contacted'):
+                score += 1
+            
+            if score > best_score:
+                best_score = score
+                best_match = person
+        
+        # Return first person if no good match found
+        return best_match or (people[0] if people else None)
+    
+    # ─────────────────────────────────────────────
+    # Feature #3: Context Window Builder
+    # ─────────────────────────────────────────────
+    
+    def build_context_window(self, person_id, suggestion_id, person_data, web_context, matched_dm, confidence, connection_type="connection"):
+        """Build and persist the full AI reasoning context for a suggestion"""
+        reasoning_chain = {
+            "step_1_person_analysis": {
+                "name": person_data.get('name'),
+                "title": person_data.get('title'),
+                "company": person_data.get('company'),
+                "industry": person_data.get('industry'),
+                "traits": person_data.get('personality_traits', ''),
+                "interests": person_data.get('interests', ''),
+                "contact_history": {
+                    "total_contacts": person_data.get('contact_count', 0),
+                    "last_contacted": person_data.get('last_contacted')
+                }
+            },
+            "step_2_pattern_matching": {
+                "matched_reference_dm": matched_dm.get('recipient_name') if matched_dm else None,
+                "matched_context": matched_dm.get('context') if matched_dm else None,
+                "success_indicator": matched_dm.get('success_indicator') if matched_dm else None,
+                "match_reason": f"Title/industry alignment with {matched_dm.get('recipient_name')}'s profile" if matched_dm else "No match found"
+            },
+            "step_3_voice_alignment": {
+                "core_themes_used": self.voice_profile.get('core_themes', [])[:3],
+                "tone_applied": self.voice_profile.get('tone', {}).get('authenticity', 'Genuine'),
+                "key_phrases_available": self.voice_profile.get('key_phrases', [])[:4]
+            },
+            "step_4_decision": {
+                "confidence_score": confidence,
+                "connection_type": connection_type,
+                "why_this_person": self._generate_why_this_person(person_data, matched_dm)
+            }
+        }
+        
+        web_research = {
+            "raw_context": web_context,
+            "company": person_data.get('company'),
+            "search_performed": bool(web_context),
+            "timestamp": __import__('datetime').datetime.utcnow().isoformat()
+        }
+        
+        matched_pattern = matched_dm.get('recipient_name', 'none') if matched_dm else 'none'
+        voice_score = self._calculate_voice_alignment(person_data)
+        
+        # Persist to Supabase
+        context = self.db.save_context_window(
+            person_id=person_id,
+            suggestion_id=suggestion_id,
+            reasoning_chain=reasoning_chain,
+            web_research=web_research,
+            matched_pattern=matched_pattern,
+            voice_alignment_score=voice_score,
+            connection_type=connection_type
+        )
+        
+        return context
+    
+    def _generate_why_this_person(self, person_data, matched_dm):
+        """Generate a human-readable reason for targeting this person"""
+        reasons = []
+        
+        title = person_data.get('title', '')
+        company = person_data.get('company', '')
+        industry = person_data.get('industry', '')
+        contact_count = person_data.get('contact_count', 0)
+        
+        if title:
+            for role in TARGET_PATTERNS.get('best_fit', []):
+                if any(word.lower() in title.lower() for word in role.split()):
+                    reasons.append(f"Role '{title}' fits target profile: {role}")
+                    break
+        
+        if company:
+            reasons.append(f"At {company} — relevant company in focus area")
+        
+        if contact_count == 0:
+            reasons.append("Never contacted — fresh opportunity")
+        elif contact_count < 3:
+            reasons.append(f"Low contact count ({contact_count}) — room to build relationship")
+        
+        if matched_dm:
+            reasons.append(f"Pattern match with successful DM to {matched_dm.get('recipient_name', 'unknown')}")
+        
+        return " | ".join(reasons) if reasons else "General outreach candidate"
+    
+    def _calculate_voice_alignment(self, person_data):
+        """Calculate how well this person fits Faheem's voice/approach"""
+        score = 0.6  # Base
+        
+        title = (person_data.get('title') or '').lower()
+        interests = (person_data.get('interests') or '').lower()
+        
+        # Check against best-fit roles
+        for role in TARGET_PATTERNS.get('best_fit', []):
+            if any(word.lower() in title for word in role.split()):
+                score += 0.15
+                break
+        
+        # Check for theme alignment
+        for theme in self.voice_profile.get('core_themes', []):
+            theme_words = theme.lower().split()
+            if any(word in interests for word in theme_words if len(word) > 3):
+                score += 0.05
+        
+        return min(round(score, 2), 1.0)
+    
+    # ─────────────────────────────────────────────
+    # Feature #4: 25 Connection Request Recommendations
+    # ─────────────────────────────────────────────
+    
+    def generate_connection_requests(self, num_suggestions=25):
+        """Generate personalized connection request notes for prospects"""
+        return self._generate_suggestions(
+            num_suggestions=num_suggestions,
+            connection_status="prospect",
+            suggestion_type="connection_request",
+            system_prompt=self.system_prompt_request
+        )
+    
+    # ─────────────────────────────────────────────
+    # Core Generation Engine (shared)
+    # ─────────────────────────────────────────────
     
     def analyze_reference_dms(self):
         """Analyze all reference DMs to extract patterns"""
@@ -40,31 +300,31 @@ Tone: Genuine. Curious. Early-stage. Problem-focused not product-focused.
         if not reference_dms:
             return None
         
-        # Parse reference DMs into readable format
         dm_analysis = {
             "total_dms": len(reference_dms),
             "dms": []
         }
         
         for dm in reference_dms:
+            # Supabase returns dicts
             dm_analysis["dms"].append({
-                "recipient_name": dm[1],
-                "recipient_title": dm[2],
-                "recipient_company": dm[3],
-                "message": dm[4],
-                "context": dm[5],
-                "success_indicator": dm[6]
+                "recipient_name": dm.get('recipient_name'),
+                "recipient_title": dm.get('recipient_title'),
+                "recipient_company": dm.get('recipient_company'),
+                "message": dm.get('message'),
+                "context": dm.get('context'),
+                "success_indicator": dm.get('success_indicator')
             })
         
         return dm_analysis
     
-    def generate_daily_suggestions(self, num_suggestions=5):
-        """Generate daily suggestions for who to contact and what to say"""
-        people = self.db.get_all_people()
+    def _generate_suggestions(self, num_suggestions, connection_status, suggestion_type, system_prompt):
+        """Core suggestion generation — used by both connection texts and connection requests"""
+        people = self.db.get_all_people(connection_status=connection_status)
         reference_dms = self.analyze_reference_dms()
         
         if not people:
-            print("WARNING: No people in database. Add some first!")
+            print(f"WARNING: No people in database with status '{connection_status}'")
             return []
         
         if not reference_dms:
@@ -72,40 +332,85 @@ Tone: Genuine. Curious. Early-stage. Problem-focused not product-focused.
             return []
         
         suggestions = []
+        target_people = people[:num_suggestions]
         
-        # Simple pattern matching (without external API for now)
-        for person in people[:num_suggestions]:
-            person_id, profile_id, name, title, company, industry, traits, interests, last_contacted, contact_count, notes, _, _ = person
+        def process_person(person):
+            person_id = person.get('id')
+            name = person.get('name')
+            title = person.get('title')
+            company = person.get('company')
+            industry = person.get('industry')
+            traits = person.get('personality_traits', '')
+            interests = person.get('interests', '')
+            contact_count = person.get('contact_count', 0)
             
-            # Find similar people in reference DMs
             matching_dm = self._find_similar_reference_dm(title, company, industry, reference_dms)
             
             if matching_dm:
-                personalized_msg = self._personalize_message(
+                context_data = self._personalize_message(
                     matching_dm["message"],
-                    name,
-                    title,
-                    company,
-                    interests,
-                    traits
+                    name, title, company, interests, traits,
+                    system_prompt=system_prompt
                 )
                 
                 confidence = self._calculate_confidence(person, matching_dm, reference_dms)
                 
-                suggestions.append({
+                # Save suggestion to DB
+                suggestion_record = self.db.save_daily_suggestion(
+                    person_id, context_data["message"], confidence,
+                    suggestion_type=suggestion_type
+                )
+                suggestion_id = suggestion_record.get('id') if suggestion_record else None
+                
+                # Build and persist context window (Feature #3)
+                context_window = None
+                if suggestion_id:
+                    context_window = self.build_context_window(
+                        person_id=person_id,
+                        suggestion_id=suggestion_id,
+                        person_data=person,
+                        web_context=context_data["web_context"],
+                        matched_dm=matching_dm,
+                        confidence=confidence,
+                        connection_type="connection" if suggestion_type == "connection_text" else "prospect"
+                    )
+                
+                return {
                     "person_id": person_id,
+                    "suggestion_id": suggestion_id,
                     "name": name,
                     "title": title,
                     "company": company,
-                    "suggested_message": personalized_msg,
+                    "industry": industry,
+                    "suggested_message": context_data["message"],
+                    "web_context": context_data["web_context"],
                     "confidence_score": confidence,
-                    "reasoning": f"Matched with successful pattern from {matching_dm['recipient_name']}"
-                })
+                    "suggestion_type": suggestion_type,
+                    "reasoning": f"Matched with successful pattern from {matching_dm['recipient_name']}",
+                    "context_window_id": context_window.get('id') if context_window else None
+                }
+            return None
+
+        # Process all people concurrently
+        with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+            results = list(executor.map(process_person, target_people))
+            
+        for r in results:
+            if r:
+                suggestions.append(r)
                 
-                # Save to database
-                self.db.save_daily_suggestion(person_id, personalized_msg, confidence)
-        
         return suggestions
+    
+    def generate_daily_suggestions(self, num_suggestions=5, connection_status="connection"):
+        """Legacy method for backward compatibility"""
+        suggestion_type = "connection_text" if connection_status == "connection" else "connection_request"
+        system_prompt = self.system_prompt_connection if connection_status == "connection" else self.system_prompt_request
+        return self._generate_suggestions(
+            num_suggestions=num_suggestions,
+            connection_status=connection_status,
+            suggestion_type=suggestion_type,
+            system_prompt=system_prompt
+        )
     
     def _find_similar_reference_dm(self, title, company, industry, reference_dms):
         """Find a reference DM from someone with similar profile"""
@@ -121,135 +426,66 @@ Tone: Genuine. Curious. Early-stage. Problem-focused not product-focused.
         # Default to first DM if no match
         return reference_dms["dms"][0] if reference_dms["dms"] else None
     
-    def _get_web_context(self, name, company):
-        """Fetch recent context about the person or company using DuckDuckGo."""
-        if not company:
-            return "No recent web context available."
+    def _personalize_message(self, base_message, name, title, company, interests, traits, system_prompt=None):
+        """Personalize a message template for specific person using Faheem's voice via OpenRouter"""
         
-        try:
-            from duckduckgo_search import DDGS
-            query = f'"{company}" recent news OR "{name} {company}"'
-            results = DDGS().text(query, max_results=2)
-            context_pieces = []
-            for r in results:
-                context_pieces.append(f"- {r.get('title', '')}: {r.get('body', '')}")
-            
-            if context_pieces:
-                return "\n".join(context_pieces)
-            return "No relevant recent news found."
-        except Exception as e:
-            print(f"Web search failed: {e}")
-            return "Web search unavailable."
-
-    def _personalize_message(self, base_message, name, title, company, interests, traits):
-        """Personalize a message template for specific person using Faheem's voice and OpenRouter"""
-        try:
-            from openai import OpenAI
-            from config import OPENROUTER_API_KEY, OPENROUTER_BASE_URL
-            
-            client = OpenAI(
-                base_url=OPENROUTER_BASE_URL,
-                api_key=OPENROUTER_API_KEY,
-            )
-            
-            if OPENROUTER_API_KEY == "your-key-here" or not OPENROUTER_API_KEY:
-                raise ValueError("OpenRouter API key not set")
-
-            # Fetch live web context
-            web_context = self._get_web_context(name, company)
-
-            prompt = f"""
-Draft a LinkedIn outreach message to:
+        # 1. Fetch web context
+        web_context = get_company_context(company)
+        
+        # 2. Build the prompt
+        user_prompt = f"""
+Draft a personalized LinkedIn outreach message for the following person:
 Name: {name}
 Title: {title}
 Company: {company}
-Interests: {interests}
+Interests/Domain: {interests}
 Traits: {traits}
 
-Web Search Context (Recent News/Info):
+Web Search Context about their company:
 {web_context}
 
-Base Template/Reference Message: "{base_message}"
+Reference Base Message (use this pattern):
+{base_message}
 
-Follow the system prompt guidelines strictly. Use the web context if it reveals something relevant to reference. Output ONLY the message text.
+Constraints:
+- Output ONLY the message text. No pleasantries, no "Here is the message:".
+- Keep it concise, casual, and in Faheem's voice as described in the system instructions.
 """
-            response = client.chat.completions.create(
-                model="nvidia/nemotron-3-super-120b-a12b:free",
+        try:
+            response = self.llm_client.chat.completions.create(
+                model=self.model,
                 messages=[
-                    {"role": "system", "content": self.system_prompt},
-                    {"role": "user", "content": prompt}
+                    {"role": "system", "content": system_prompt or self.system_prompt_connection},
+                    {"role": "user", "content": user_prompt}
                 ],
                 max_tokens=250,
                 temperature=0.7
             )
-            return response.choices[0].message.content.strip()
+            return {"message": response.choices[0].message.content.strip(), "web_context": web_context}
         except Exception as e:
-            print(f"OpenRouter API fallback triggered ({e})")
-            return self._fallback_personalize_message(name, title, company, interests, traits)
-
-    def _fallback_personalize_message(self, name, title, company, interests, traits):
-        """Fallback hardcoded personalization if OpenAI is unavailable"""
-        # Generate personalized message in Faheem's style
-        if title:
-            title_lower = title.lower()
-            
-            # Different hooks for different roles
-            if any(word in title_lower for word in ['product', 'pm', 'manager']):
-                hook = f"Your work on identifying what actually drives traction really resonated"
-            elif any(word in title_lower for word in ['analyst', 'analytics', 'data', 'insights']):
-                hook = f"Your approach to turning data into signals caught my eye"
-            elif any(word in title_lower for word in ['founder', 'ceo', 'co-founder']):
-                hook = f"What you're building at {company} is really interesting—especially around"
-            elif any(word in title_lower for word in ['growth', 'lead', 'head']):
-                hook = f"Following your work on {company}'s growth strategy"
-            else:
-                hook = f"Came across your profile at {company}"
-        else:
-            hook = f"Came across you at {company}"
-        
-        # Core Faheem pitch adapted to their role
-        faheem_pitch = f"""I've been exploring how to turn raw data into clear actionable signals—segmentation, pattern detection, what's actually changing in workflows vs noise.
-
-Still early, but it feels relevant to problems in [{title or 'your domain'}]."""
-        
-        # Generate personalized question based on their role
-        if title:
-            if any(word in title_lower for word in ['operations', 'ops']):
-                question = "Curious what's the biggest friction point you see day-to-day that's hard to surface or automate?"
-            elif any(word in title_lower for word in ['analytics', 'data', 'insights']):
-                question = "Would love to hear what usually makes your signals strong enough to actually act on?"
-            elif any(word in title_lower for word in ['product']):
-                question = "How do you currently think about identifying what to double down on vs what's noise?"
-            elif any(word in title_lower for word in ['growth']):
-                question = "What usually gets in the way of surfacing patterns before they become obvious?"
-            else:
-                question = f"Would be really interested in how you're thinking about this in your world?"
-        else:
-            question = "Would love to hear your perspective on this."
-        
-        # Construct message in Faheem's voice
-        message = f"Hi {name},\n\n{hook}.\n\n{faheem_pitch}\n\n{question}\n\nThanks,\nFaheem"
-        
-        # Add personality traits reference if available and strong
-        if interests and len(interests) > 3:
-            message += f"\n\n(I saw you're into {interests}—that's exactly the kind of domain knowledge that helps here)"
-        
-        return message
+            print(f"LLM generation failed: {e}")
+            # Fallback to simple template if LLM fails
+            fallback = f"Hi {name},\n\nCame across your profile at {company}.\n\nI've been exploring how to turn raw data into clear actionable signals—segmentation, pattern detection, what's actually changing in workflows vs noise.\n\nStill early, but it feels relevant to problems in [{title or 'your domain'}].\n\nWould be really interested in how you're thinking about this in your world?\n\nThanks,\nFaheem"
+            return {"message": fallback, "web_context": web_context}
     
     def _calculate_confidence(self, person, matching_dm, reference_dms):
         """Calculate confidence score for a suggestion"""
         score = 0.7  # Base score
         
-        # Adjust based on contact history
-        _, _, _, _, _, _, _, _, _, contact_count, _, _, _ = person
+        # person is a dict (Supabase)
+        contact_count = person.get('contact_count', 0) if isinstance(person, dict) else 0
         if contact_count < 3:
             score += 0.1
         
         # Adjust based on success indicator
-        if matching_dm.get("success_indicator"):
+        if matching_dm.get("success_indicator") == "SUCCESS":
+            score += 0.15
+        elif matching_dm.get("success_indicator") == "ENGAGEMENT":
             score += 0.1
+        elif matching_dm.get("success_indicator"):
+            score += 0.05
         
-        return min(score, 1.0)  # Cap at 1.0
+        return min(round(score, 2), 1.0)
 
 
 if __name__ == "__main__":
