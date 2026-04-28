@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS people (
   industry TEXT,
   personality_traits TEXT,
   interests TEXT,
+  linkedin_url TEXT,
   last_contacted DATE,
   contact_count INTEGER DEFAULT 0,
   connection_status TEXT DEFAULT 'connection',
@@ -39,6 +40,8 @@ CREATE TABLE IF NOT EXISTS daily_suggestions (
   confidence_score FLOAT,
   suggestion_type TEXT DEFAULT 'connection_text',
   action_taken BOOLEAN DEFAULT false,
+  send_status TEXT DEFAULT 'pending',
+  sent_at TIMESTAMP,
   result TEXT,
   created_at TIMESTAMP DEFAULT now(),
   FOREIGN KEY (person_id) REFERENCES people (id)

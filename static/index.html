@@ -56,6 +56,32 @@
                     <span class="nav-badge" id="badge-requests">-</span>
                 </button>
 
+                <button class="nav-item" data-tab="auto-send" id="nav-auto-send">
+                    <div class="nav-icon"><i class="fa-solid fa-rocket"></i></div>
+                    <div class="nav-label">
+                        <span class="nav-title">Auto-Send</span>
+                        <span class="nav-desc">Generate & DM directly</span>
+                    </div>
+                    <span class="nav-badge" id="badge-auto" style="background:rgba(239,68,68,0.15);color:var(--red)">LIVE</span>
+                </button>
+
+                <button class="nav-item" data-tab="campaigns" id="nav-campaigns" onclick="loadCampaigns()">
+                    <div class="nav-icon"><i class="fa-solid fa-bullhorn"></i></div>
+                    <div class="nav-label">
+                        <span class="nav-title">Campaigns</span>
+                        <span class="nav-desc">Pipeline & scheduling</span>
+                    </div>
+                    <span class="nav-badge" id="badge-campaigns">-</span>
+                </button>
+
+                <button class="nav-item" data-tab="analytics" id="nav-analytics" onclick="loadAnalytics()">
+                    <div class="nav-icon"><i class="fa-solid fa-chart-line"></i></div>
+                    <div class="nav-label">
+                        <span class="nav-title">Analytics</span>
+                        <span class="nav-desc">Sent, accepted, replied</span>
+                    </div>
+                </button>
+
                 <button class="nav-item" data-tab="chat" id="nav-chat">
                     <div class="nav-icon"><i class="fa-solid fa-robot"></i></div>
                     <div class="nav-label">
@@ -164,6 +190,233 @@
                         <i class="fa-solid fa-user-plus"></i>
                         <h3>Ready to generate</h3>
                         <p>Click "Generate 25" to create personalized connection request notes</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Tab: Auto-Send -->
+            <section class="tab-content" id="tab-auto-send">
+                <header class="tab-header">
+                    <div>
+                        <h1><i class="fa-solid fa-rocket"></i> Auto-Send Pipeline</h1>
+                        <p class="tab-subtitle">Generate AI messages & send directly to LinkedIn DMs</p>
+                    </div>
+                </header>
+                <div class="cards-grid" id="auto-send-content" style="gap:16px;">
+
+                    <!-- Controls -->
+                    <div class="auto-controls glass-card" id="auto-controls">
+                        <div class="auto-control-row">
+                            <div class="auto-field">
+                                <label>Mode</label>
+                                <select id="auto-mode" class="form-input">
+                                    <option value="all">All (DMs + Requests)</option>
+                                    <option value="texts">Connection Texts (DMs only)</option>
+                                    <option value="requests">Connection Requests only</option>
+                                </select>
+                            </div>
+                            <div class="auto-field">
+                                <label>Count per type</label>
+                                <input type="number" id="auto-count" class="form-input" value="25" min="1" max="25">
+                            </div>
+                            <div class="auto-field" style="flex:0;">
+                                <label>&nbsp;</label>
+                                <button class="btn-launch" id="btn-launch" onclick="launchAutoOutreach()">
+                                    <i class="fa-solid fa-rocket"></i> Launch Auto-Send
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Live Status -->
+                    <div class="auto-status glass-card" id="auto-status" style="display:none;">
+                        <div class="auto-status-header">
+                            <div class="auto-phase" id="auto-phase">
+                                <span class="phase-dot"></span>
+                                <span class="phase-text">Initializing...</span>
+                            </div>
+                            <button class="btn-stop" id="btn-stop" onclick="stopAutoOutreach()">
+                                <i class="fa-solid fa-stop"></i> Stop
+                            </button>
+                        </div>
+
+                        <!-- Progress bars -->
+                        <div class="auto-progress-section">
+                            <div class="progress-item">
+                                <div class="progress-label"><i class="fa-solid fa-brain"></i> Generating</div>
+                                <div class="progress-bar-wrap"><div class="progress-bar-fill gen-fill" id="gen-bar" style="width:0%"></div></div>
+                                <div class="progress-numbers" id="gen-numbers">0 / 0</div>
+                            </div>
+                            <div class="progress-item">
+                                <div class="progress-label"><i class="fa-solid fa-paper-plane"></i> Sending</div>
+                                <div class="progress-bar-wrap"><div class="progress-bar-fill send-fill" id="send-bar" style="width:0%"></div></div>
+                                <div class="progress-numbers" id="send-numbers">0 / 0</div>
+                            </div>
+                        </div>
+
+                        <!-- Stats -->
+                        <div class="auto-stats">
+                            <div class="auto-stat">
+                                <span class="auto-stat-value" id="auto-sent" style="color:var(--green)">0</span>
+                                <span class="auto-stat-label">Sent</span>
+                            </div>
+                            <div class="auto-stat">
+                                <span class="auto-stat-value" id="auto-failed" style="color:var(--red)">0</span>
+                                <span class="auto-stat-label">Failed</span>
+                            </div>
+                            <div class="auto-stat">
+                                <span class="auto-stat-value" id="auto-total" style="color:var(--accent)">0</span>
+                                <span class="auto-stat-label">Total</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Live Log -->
+                    <div class="auto-log glass-card" id="auto-log" style="display:none;">
+                        <div class="auto-log-header">
+                            <i class="fa-solid fa-terminal"></i> Live Activity Log
+                        </div>
+                        <div class="auto-log-body" id="auto-log-body"></div>
+                    </div>
+
+                </div>
+            </section>
+
+            <!-- Tab: Campaigns (Pipeline) -->
+            <section class="tab-content" id="tab-campaigns">
+                <header class="tab-header">
+                    <div>
+                        <h1><i class="fa-solid fa-bullhorn"></i> Campaigns</h1>
+                        <p class="tab-subtitle">Automated outreach campaigns with daily limits &amp; scheduling</p>
+                    </div>
+                    <button class="btn-generate" id="btn-new-campaign" onclick="showCampaignForm()">
+                        <i class="fa-solid fa-plus"></i> New Campaign
+                    </button>
+                </header>
+
+                <!-- New Campaign Form -->
+                <div class="curated-form glass-card" id="campaign-form" style="display:none;">
+                    <h3 id="campaign-form-title">New Campaign</h3>
+                    <div class="form-row-split">
+                        <input type="text" id="cmp-name" placeholder="Campaign name (e.g. April Founders)" class="form-input">
+                        <select id="cmp-mode" class="form-input">
+                            <option value="all">All (DMs + Requests)</option>
+                            <option value="texts">DMs only</option>
+                            <option value="requests">Connection Requests only</option>
+                        </select>
+                        <input type="number" id="cmp-limit" class="form-input" value="25" min="1" max="50" placeholder="Daily limit">
+                    </div>
+                    <div class="form-actions">
+                        <button class="btn-save" onclick="saveCampaign()"><i class="fa-solid fa-check"></i> Create</button>
+                        <button class="btn-cancel" onclick="hideCampaignForm()"><i class="fa-solid fa-xmark"></i> Cancel</button>
+                    </div>
+                </div>
+
+                <!-- Import Leads Panel (shown per-campaign) -->
+                <div class="curated-form glass-card" id="import-form" style="display:none;">
+                    <h3>Import Leads — <span id="import-cmp-name"></span></h3>
+                    <input type="hidden" id="import-cmp-id">
+                    <div class="form-row-split">
+                        <select id="import-status" class="form-input">
+                            <option value="connection">Existing Connections (DM)</option>
+                            <option value="prospect">Prospects (Connection Request)</option>
+                        </select>
+                        <input type="number" id="import-limit" class="form-input" value="100" min="1" max="500" placeholder="Max leads">
+                    </div>
+                    <div class="form-actions">
+                        <button class="btn-save" onclick="importLeads()"><i class="fa-solid fa-file-import"></i> Import from Supabase</button>
+                        <button class="btn-cancel" onclick="hideImportForm()"><i class="fa-solid fa-xmark"></i> Cancel</button>
+                    </div>
+                </div>
+
+                <!-- Run Campaign Panel -->
+                <div class="curated-form glass-card" id="run-form" style="display:none;">
+                    <h3>Run Campaign — <span id="run-cmp-name"></span></h3>
+                    <input type="hidden" id="run-cmp-id">
+                    <p style="font-size:0.8rem;color:var(--text-dim);margin-bottom:12px">LinkedIn credentials are only needed once per session. Leave blank if already logged in.</p>
+                    <div class="form-row-split">
+                        <input type="email" id="run-email" class="form-input" placeholder="LinkedIn email (optional)">
+                        <input type="password" id="run-password" class="form-input" placeholder="LinkedIn password (optional)">
+                    </div>
+                    <div class="form-actions">
+                        <button class="btn-save" style="background:var(--red)" onclick="runCampaign()"><i class="fa-solid fa-rocket"></i> Start Pipeline</button>
+                        <button class="btn-cancel" onclick="hideRunForm()"><i class="fa-solid fa-xmark"></i> Cancel</button>
+                    </div>
+                </div>
+
+                <!-- Campaigns List -->
+                <div class="cards-grid" id="grid-campaigns">
+                    <div class="empty-state"><i class="fa-solid fa-bullhorn"></i><h3>No campaigns yet</h3><p>Create your first campaign to start the automated pipeline</p></div>
+                </div>
+
+                <!-- Job Monitor (shown when campaign is selected) -->
+                <div id="job-monitor" style="display:none;padding:0 24px 16px;">
+                    <div class="auto-status glass-card" id="jm-status">
+                        <div class="auto-status-header">
+                            <div class="auto-phase" id="jm-phase"><span class="phase-dot" id="jm-dot"></span><span id="jm-phase-text">Idle</span></div>
+                            <button class="btn-stop" id="jm-cancel-btn" onclick="cancelActiveJob()" style="display:none"><i class="fa-solid fa-stop"></i> Cancel</button>
+                        </div>
+                        <div class="auto-progress-section">
+                            <div class="progress-item">
+                                <div class="progress-label"><i class="fa-solid fa-brain"></i> Generating</div>
+                                <div class="progress-bar-wrap"><div class="progress-bar-fill gen-fill" id="jm-gen-bar" style="width:0%"></div></div>
+                                <div class="progress-numbers" id="jm-gen-nums">—</div>
+                            </div>
+                            <div class="progress-item">
+                                <div class="progress-label"><i class="fa-solid fa-paper-plane"></i> Sending</div>
+                                <div class="progress-bar-wrap"><div class="progress-bar-fill send-fill" id="jm-send-bar" style="width:0%"></div></div>
+                                <div class="progress-numbers" id="jm-send-nums">—</div>
+                            </div>
+                        </div>
+                        <div class="auto-stats">
+                            <div class="auto-stat"><span class="auto-stat-value" id="jm-sent" style="color:var(--green)">0</span><span class="auto-stat-label">Sent</span></div>
+                            <div class="auto-stat"><span class="auto-stat-value" id="jm-failed" style="color:var(--red)">0</span><span class="auto-stat-label">Failed</span></div>
+                            <div class="auto-stat"><span class="auto-stat-value" id="jm-total" style="color:var(--accent)">0</span><span class="auto-stat-label">Total</span></div>
+                        </div>
+                    </div>
+                    <div class="auto-log glass-card" id="jm-log" style="margin-top:12px">
+                        <div class="auto-log-header"><i class="fa-solid fa-terminal"></i> Live Log</div>
+                        <div class="auto-log-body" id="jm-log-body"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Tab: Analytics -->
+            <section class="tab-content" id="tab-analytics">
+                <header class="tab-header">
+                    <div>
+                        <h1><i class="fa-solid fa-chart-line"></i> Analytics</h1>
+                        <p class="tab-subtitle">Pipeline performance across all campaigns</p>
+                    </div>
+                    <button class="btn-generate" onclick="loadAnalytics()">
+                        <i class="fa-solid fa-rotate"></i> Refresh
+                    </button>
+                </header>
+                <div class="cards-grid" id="analytics-body" style="gap:16px">
+                    <!-- Stat Cards -->
+                    <div class="an-stat-row" id="an-stats"></div>
+                    <!-- Daily Chart -->
+                    <div class="glass-card an-section" id="an-daily-wrap" style="display:none">
+                        <div class="an-section-title"><i class="fa-solid fa-calendar-days"></i> Daily Sent (Last 7 Days)</div>
+                        <div class="an-chart" id="an-chart"></div>
+                    </div>
+                    <!-- Campaign Breakdown -->
+                    <div class="glass-card an-section" id="an-cmp-wrap" style="display:none">
+                        <div class="an-section-title"><i class="fa-solid fa-table-list"></i> Campaign Breakdown</div>
+                        <table class="an-table" id="an-cmp-table">
+                            <thead><tr><th>Campaign</th><th>Mode</th><th>Leads</th><th>Sent</th><th>Failed</th><th>Pending</th><th>Status</th></tr></thead>
+                            <tbody id="an-cmp-body"></tbody>
+                        </table>
+                    </div>
+                    <!-- Scheduler -->
+                    <div class="glass-card an-section" id="an-scheduler">
+                        <div class="an-section-title"><i class="fa-solid fa-clock"></i> Auto-Scheduler</div>
+                        <div id="an-scheduler-body" style="font-size:0.82rem;color:var(--text-dim);padding-top:8px">Loading...</div>
+                        <div style="display:flex;gap:10px;align-items:center;margin-top:12px">
+                            <span style="font-size:0.78rem;color:var(--text-faint)">Interval (hours):</span>
+                            <input type="number" id="scheduler-hours" class="form-input" value="6" min="1" max="24" style="width:80px">
+                            <button class="btn-save" style="padding:6px 14px;font-size:0.78rem" onclick="updateSchedulerInterval()">Update</button>
+                        </div>
                     </div>
                 </div>
             </section>

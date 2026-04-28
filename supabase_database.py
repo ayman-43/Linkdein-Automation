@@ -25,7 +25,7 @@ class SupabaseLinkedInDatabase:
     # PEOPLE (existing)
     # ─────────────────────────────────────────────
     
-    def add_person(self, linkedin_profile_id, name, title, company, industry, personality_traits, interests, connection_status="connection", notes=""):
+    def add_person(self, linkedin_profile_id, name, title, company, industry, personality_traits, interests, connection_status="connection", notes="", linkedin_url=None):
         """Add a new person to the database"""
         try:
             self.client.table('people').insert({
@@ -38,6 +38,7 @@ class SupabaseLinkedInDatabase:
                 'interests': interests,
                 'connection_status': connection_status,
                 'notes': notes,
+                'linkedin_url': linkedin_url,
                 'contact_count': 0,
                 'created_at': datetime.utcnow().isoformat(),
                 'updated_at': datetime.utcnow().isoformat()
@@ -159,6 +160,20 @@ class SupabaseLinkedInDatabase:
         except Exception as e:
             print(f"ERROR: Error fetching today's suggestions: {e}")
             return []
+    
+    def update_suggestion_status(self, suggestion_id, send_status, sent_at=None):
+        """Update send status of a suggestion (pending/sent/failed)"""
+        try:
+            update_data = {
+                'send_status': send_status,
+                'action_taken': send_status == 'sent',
+            }
+            if sent_at:
+                update_data['sent_at'] = sent_at
+            self.client.table('daily_suggestions').update(update_data).eq('id', suggestion_id).execute()
+            print(f"OK: Suggestion #{suggestion_id} status → {send_status}")
+        except Exception as e:
+            print(f"ERROR: Error updating suggestion status: {e}")
     
     # ─────────────────────────────────────────────
     # CURATED TEXTS (new - Feature #2)

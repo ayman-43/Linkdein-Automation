@@ -390,3 +390,452 @@ function appendChatMsg(container, sender, text) {
     container.appendChild(div);
     container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
 }
+
+// ── Feature #6: Auto-Send Pipeline ──
+let autoPolling = null;
+
+async function launchAutoOutreach() {
+    const mode = document.getElementById('auto-mode').value;
+    const count = parseInt(document.getElementById('auto-count').value) || 25;
+    const btn = document.getElementById('btn-launch');
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner" style="display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,0.3);border-top-color:white;border-radius:50%;animation:spin 0.6s linear infinite"></span> Launching...';
+
+    try {
+        const r = await fetch('/api/auto-outreach/start', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ mode, count })
+        });
+        const d = await r.json();
+
+        if (d.status === 'started') {
+            showToast(`Auto-outreach launched — mode: ${mode}`);
+            document.getElementById('auto-status').style.display = 'block';
+            document.getElementById('auto-log').style.display = 'block';
+
+            // Start polling
+            if (autoPolling) clearInterval(autoPolling);
+            autoPolling = setInterval(pollAutoStatus, 2000);
+            pollAutoStatus();
+        } else {
+            showToast(d.message || 'Failed to launch', true);
+        }
+    } catch(e) {
+        showToast('Error launching auto-outreach', true);
+    }
+
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa-solid fa-rocket"></i> Launch Auto-Send';
+}
+
+async function pollAutoStatus() {
+    try {
+        const r = await fetch('/api/auto-outreach/status');
+        const s = await r.json();
+
+        // Phase indicator
+        const phaseEl = document.getElementById('auto-phase');
+        const phaseMap = {
+            'idle': { text: 'Idle', color: 'var(--text-faint)' },
+            'generating': { text: '🧠 Generating AI Messages...', color: 'var(--primary)' },
+            'logging_in': { text: '🌐 Logging into LinkedIn...', color: 'var(--orange)' },
+            'sending': { text: '📤 Sending to LinkedIn DMs...', color: 'var(--green)' },
+            'done': { text: '✅ Complete!', color: 'var(--green)' },
+            'error': { text: '❌ Error: ' + (s.error || ''), color: 'var(--red)' },
+            'stopped': { text: '⏹ Stopped', color: 'var(--orange)' },
+        };
+        const phase = phaseMap[s.phase] || { text: s.phase, color: 'var(--text-dim)' };
+        phaseEl.querySelector('.phase-text').textContent = phase.text;
+        phaseEl.querySelector('.phase-dot').style.background = phase.color;
+
+        // Generation progress
+        const genPct = s.gen_total > 0 ? (s.gen_completed / s.gen_total * 100) : 0;
+        document.getElementById('gen-bar').style.width = genPct + '%';
+        document.getElementById('gen-numbers').textContent = `${s.gen_completed} / ${s.gen_total}`;
+
+        // Send progress
+        const sendPct = s.send_total > 0 ? (s.send_completed / s.send_total * 100) : 0;
+        document.getElementById('send-bar').style.width = sendPct + '%';
+        document.getElementById('send-numbers').textContent = `${s.send_completed} / ${s.send_total}`;
+
+        // Stats
+        document.getElementById('auto-sent').textContent = s.send_sent;
+        document.getElementById('auto-failed').textContent = s.send_failed;
+        document.getElementById('auto-total').textContent = s.send_total;
+
+        // Log
+        const logBody = document.getElementById('auto-log-body');
+        if (s.log && s.log.length) {
+            logBody.innerHTML = s.log.map(line => `<div class="log-line">${esc(line)}</div>`).join('');
+            logBody.scrollTop = logBody.scrollHeight;
+        }
+
+        // Stop polling if done
+        if (!s.running && s.phase !== 'idle') {
+            clearInterval(autoPolling);
+            autoPolling = null;
+
+            if (s.phase === 'done') {
+                showToast(`Auto-outreach complete! ${s.send_sent} sent, ${s.send_failed} failed`);
+            }
+        }
+    } catch(e) { /* ignore polling errors */ }
+}
+
+async function stopAutoOutreach() {
+    try {
+        await fetch('/api/auto-outreach/stop', { method: 'POST' });
+        showToast('Auto-outreach stopped');
+        if (autoPolling) { clearInterval(autoPolling); autoPolling = null; }
+        pollAutoStatus();
+    } catch(e) {
+        showToast('Error stopping', true);
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// ── CAMPAIGNS ──────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════════
+
+let _activePollJobId = null;
+let _jobPollInterval = null;
+
+// ── Campaign CRUD ─────────────────────────────────────────────────
+
+function showCampaignForm() {
+    document.getElementById('campaign-form').style.display = 'block';
+    document.getElementById('cmp-name').focus();
+}
+function hideCampaignForm() { document.getElementById('campaign-form').style.display = 'none'; }
+
+async function saveCampaign() {
+    const name  = document.getElementById('cmp-name').value.trim();
+    const mode  = document.getElementById('cmp-mode').value;
+    const limit = parseInt(document.getElementById('cmp-limit').value) || 25;
+    if (!name) { showToast('Campaign name is required', true); return; }
+    try {
+        const r = await fetch('/api/campaigns', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ name, mode, daily_limit: limit })
+        });
+        const d = await r.json();
+        if (d.status === 'success') {
+            showToast(`Campaign "${name}" created`);
+            hideCampaignForm();
+            loadCampaigns();
+        } else { showToast(d.message || 'Failed', true); }
+    } catch(e) { showToast('Error creating campaign', true); }
+}
+
+async function loadCampaigns() {
+    const grid = document.getElementById('grid-campaigns');
+    try {
+        const r = await fetch('/api/campaigns');
+        const d = await r.json();
+        const campaigns = d.campaigns || [];
+        document.getElementById('badge-campaigns').textContent = campaigns.length;
+        if (!campaigns.length) {
+            grid.innerHTML = '<div class="empty-state"><i class="fa-solid fa-bullhorn"></i><h3>No campaigns yet</h3><p>Create your first campaign to start the automated pipeline</p></div>';
+            return;
+        }
+        grid.innerHTML = '';
+        campaigns.forEach((c, i) => {
+            const card = document.createElement('div');
+            card.className = 'suggestion-card';
+            card.style.animationDelay = (i * 0.05) + 's';
+            const statusColor = c.status === 'active' ? 'var(--green)' : c.status === 'paused' ? 'var(--orange)' : 'var(--text-faint)';
+            const hasJob = !!c.active_job;
+            card.innerHTML = `
+                <div class="card-top">
+                    <div class="card-person">
+                        <span class="card-name">${esc(c.name)}</span>
+                        <span class="card-role">Mode: ${c.mode} &nbsp;·&nbsp; Daily limit: ${c.daily_limit} &nbsp;·&nbsp; Sent: ${c.total_sent}</span>
+                    </div>
+                    <div class="card-badges">
+                        <span class="badge" style="background:${statusColor}22;color:${statusColor}">${c.status.toUpperCase()}</span>
+                        ${hasJob ? '<span class="badge" style="background:var(--primary-dim);color:var(--primary)">RUNNING</span>' : ''}
+                    </div>
+                </div>
+                <div class="card-actions" style="flex-wrap:wrap;gap:6px">
+                    <button class="card-btn" onclick="event.stopPropagation();showImportForm(${c.id},'${esc(c.name)}')"><i class="fa-solid fa-file-import"></i> Import Leads</button>
+                    <button class="card-btn card-btn-send" onclick="event.stopPropagation();showRunForm(${c.id},'${esc(c.name)}')"><i class="fa-solid fa-rocket"></i> Run Now</button>
+                    <button class="card-btn" onclick="event.stopPropagation();toggleCampaignStatus(${c.id},'${c.status}')">
+                        <i class="fa-solid fa-${c.status === 'active' ? 'pause' : 'play'}"></i> ${c.status === 'active' ? 'Pause' : 'Resume'}
+                    </button>
+                    <button class="card-btn" onclick="event.stopPropagation();viewCampaignJob(${c.id},'${c.active_job || ''}')"><i class="fa-solid fa-terminal"></i> Monitor</button>
+                    <button class="card-btn" style="color:var(--red)" onclick="event.stopPropagation();deleteCampaign(${c.id})"><i class="fa-solid fa-trash"></i></button>
+                </div>`;
+            grid.appendChild(card);
+        });
+    } catch(e) {
+        grid.innerHTML = '<div class="empty-state"><i class="fa-solid fa-triangle-exclamation"></i><h3>Failed to load</h3><p>Is the server running?</p></div>';
+    }
+}
+
+async function toggleCampaignStatus(id, current) {
+    const next = current === 'active' ? 'paused' : 'active';
+    try {
+        await fetch(`/api/campaigns/${id}/status`, {
+            method: 'PATCH',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ status: next })
+        });
+        showToast(`Campaign ${next}`);
+        loadCampaigns();
+    } catch(e) { showToast('Error', true); }
+}
+
+async function deleteCampaign(id) {
+    if (!confirm('Delete this campaign and all its leads?')) return;
+    try {
+        await fetch(`/api/campaigns/${id}`, { method: 'DELETE' });
+        showToast('Campaign deleted');
+        loadCampaigns();
+        document.getElementById('job-monitor').style.display = 'none';
+    } catch(e) { showToast('Error', true); }
+}
+
+// ── Import Leads ──────────────────────────────────────────────────
+
+function showImportForm(id, name) {
+    document.getElementById('import-form').style.display = 'block';
+    document.getElementById('import-cmp-id').value = id;
+    document.getElementById('import-cmp-name').textContent = name;
+}
+function hideImportForm() { document.getElementById('import-form').style.display = 'none'; }
+
+async function importLeads() {
+    const cmpId  = parseInt(document.getElementById('import-cmp-id').value);
+    const status = document.getElementById('import-status').value;
+    const limit  = parseInt(document.getElementById('import-limit').value) || 100;
+    const msgType = status === 'prospect' ? 'request' : 'dm';
+    try {
+        const r = await fetch('/api/leads/import', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ campaign_id: cmpId, connection_status: status, message_type: msgType, limit })
+        });
+        const d = await r.json();
+        if (d.status === 'success') {
+            showToast(`Imported ${d.added} leads (${d.total_available} available in Supabase)`);
+            hideImportForm();
+            loadCampaigns();
+        } else { showToast(d.message || 'Import failed', true); }
+    } catch(e) { showToast('Error importing leads', true); }
+}
+
+// ── Run Campaign ──────────────────────────────────────────────────
+
+function showRunForm(id, name) {
+    document.getElementById('run-form').style.display = 'block';
+    document.getElementById('run-cmp-id').value = id;
+    document.getElementById('run-cmp-name').textContent = name;
+}
+function hideRunForm() { document.getElementById('run-form').style.display = 'none'; }
+
+async function runCampaign() {
+    const cmpId    = parseInt(document.getElementById('run-cmp-id').value);
+    const email    = document.getElementById('run-email').value.trim() || null;
+    const password = document.getElementById('run-password').value || null;
+    try {
+        const r = await fetch(`/api/campaigns/${cmpId}/run`, {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ email, password, headless: false })
+        });
+        const d = await r.json();
+        if (d.status === 'started') {
+            showToast(`Pipeline started — job ${d.job_id.slice(0,8)}...`);
+            hideRunForm();
+            loadCampaigns();
+            startJobPoll(d.job_id);
+            document.getElementById('job-monitor').style.display = 'block';
+        } else { showToast(d.message || 'Failed to start', true); }
+    } catch(e) { showToast('Error starting pipeline', true); }
+}
+
+// ── Job Monitor ───────────────────────────────────────────────────
+
+async function viewCampaignJob(cmpId, jobId) {
+    document.getElementById('job-monitor').style.display = 'block';
+    document.getElementById('job-monitor').scrollIntoView({ behavior: 'smooth' });
+    if (jobId) {
+        startJobPoll(jobId);
+    } else {
+        // Find most recent job for campaign
+        try {
+            const r = await fetch('/api/jobs');
+            const d = await r.json();
+            const job = (d.jobs || []).find(j => j.campaign_id === cmpId);
+            if (job) startJobPoll(job.job_id);
+            else updateJobMonitor({ phase: 'idle', status: 'no_jobs', sent: 0, failed: 0, total: 0, log_entries: [] });
+        } catch(e) {}
+    }
+}
+
+function startJobPoll(jobId) {
+    _activePollJobId = jobId;
+    if (_jobPollInterval) clearInterval(_jobPollInterval);
+    pollJob();
+    _jobPollInterval = setInterval(pollJob, 2000);
+}
+
+async function pollJob() {
+    if (!_activePollJobId) return;
+    try {
+        const r = await fetch(`/api/jobs/${_activePollJobId}`);
+        const d = await r.json();
+        if (d.status !== 'success') return;
+        const job = d.job;
+        updateJobMonitor(job);
+        if (!job.is_active && job.status !== 'running') {
+            clearInterval(_jobPollInterval);
+            _jobPollInterval = null;
+            if (job.status === 'completed') showToast(`Job done — ${job.sent} sent, ${job.failed} failed`);
+            loadCampaigns();
+        }
+    } catch(e) {}
+}
+
+function updateJobMonitor(job) {
+    const phaseMap = {
+        idle: { text: 'Idle', color: 'var(--text-faint)', pulse: false },
+        checking_limits: { text: '🔍 Checking Daily Limits...', color: 'var(--accent)', pulse: true },
+        fetching_leads: { text: '👥 Fetching Leads...', color: 'var(--accent)', pulse: true },
+        generating: { text: '🧠 Generating AI Messages...', color: 'var(--primary)', pulse: true },
+        logging_in: { text: '🌐 Logging into LinkedIn...', color: 'var(--orange)', pulse: true },
+        sending: { text: '📤 Sending Messages...', color: 'var(--green)', pulse: true },
+        done: { text: '✅ Complete', color: 'var(--green)', pulse: false },
+        error: { text: '❌ Error', color: 'var(--red)', pulse: false },
+        stopped: { text: '⏹ Stopped', color: 'var(--orange)', pulse: false },
+        no_jobs: { text: 'No recent jobs', color: 'var(--text-faint)', pulse: false },
+    };
+    const p = phaseMap[job.phase] || { text: job.phase, color: 'var(--text-dim)', pulse: false };
+    document.getElementById('jm-phase-text').textContent = p.text;
+    const dot = document.getElementById('jm-dot');
+    dot.style.background = p.color;
+    dot.classList.toggle('pulsing', p.pulse);
+
+    const total = job.total || 0;
+    const genPct = (job.phase === 'sending' || job.phase === 'done') ? 100 : (job.phase === 'generating' ? 50 : 0);
+    const sendPct = total > 0 ? ((job.completed || 0) / total * 100) : 0;
+
+    document.getElementById('jm-gen-bar').style.width = genPct + '%';
+    document.getElementById('jm-gen-nums').textContent = job.phase === 'done' ? '✓' : (job.phase === 'generating' ? '...' : '—');
+    document.getElementById('jm-send-bar').style.width = sendPct + '%';
+    document.getElementById('jm-send-nums').textContent = total ? `${job.completed || 0} / ${total}` : '—';
+    document.getElementById('jm-sent').textContent = job.sent || 0;
+    document.getElementById('jm-failed').textContent = job.failed || 0;
+    document.getElementById('jm-total').textContent = total;
+
+    // Log
+    const logBody = document.getElementById('jm-log-body');
+    const entries = job.log_entries || [];
+    if (entries.length) {
+        logBody.innerHTML = entries.map(l => `<div class="log-line">${esc(l)}</div>`).join('');
+        logBody.scrollTop = logBody.scrollHeight;
+    }
+
+    // Show/hide cancel button
+    const cancelBtn = document.getElementById('jm-cancel-btn');
+    cancelBtn.style.display = job.is_active ? 'flex' : 'none';
+}
+
+async function cancelActiveJob() {
+    if (!_activePollJobId) return;
+    try {
+        await fetch(`/api/jobs/${_activePollJobId}/cancel`, { method: 'POST' });
+        showToast('Job cancellation requested');
+    } catch(e) { showToast('Error', true); }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// ── ANALYTICS ──────────────────────────────────────────────────────
+// ═══════════════════════════════════════════════════════════════════
+
+async function loadAnalytics() {
+    try {
+        const r = await fetch('/api/analytics');
+        const d = await r.json();
+        if (d.status !== 'success') return;
+
+        // ── Stat cards ────────────────────────────────────────────
+        const t = d.totals;
+        const statsEl = document.getElementById('an-stats');
+        statsEl.innerHTML = [
+            { label: 'Total Sent',    value: t.sent,             color: 'var(--green)' },
+            { label: 'Success Rate',  value: t.success_rate+'%', color: 'var(--primary)' },
+            { label: 'Pending',       value: t.pending,          color: 'var(--orange)' },
+            { label: 'Failed',        value: t.failed,           color: 'var(--red)' },
+            { label: 'Campaigns',     value: t.campaigns,        color: 'var(--accent)' },
+            { label: 'Active Cmp',    value: t.active_campaigns, color: 'var(--accent)' },
+        ].map(s => `
+            <div class="an-stat-card" style="border-color:${s.color}22">
+                <div class="an-stat-value" style="color:${s.color}">${s.value}</div>
+                <div class="an-stat-label">${s.label}</div>
+            </div>`).join('');
+
+        // ── Daily chart ───────────────────────────────────────────
+        const daily = d.daily || [];
+        if (daily.length) {
+            document.getElementById('an-daily-wrap').style.display = 'block';
+            const maxVal = Math.max(...daily.map(x => x.sent), 1);
+            document.getElementById('an-chart').innerHTML = daily.map(row => `
+                <div class="an-bar-group">
+                    <div class="an-bar-wrap">
+                        <div class="an-bar" style="height:${Math.round(row.sent / maxVal * 100)}%" title="${row.sent} sent on ${row.day}"></div>
+                    </div>
+                    <div class="an-bar-label">${row.day ? row.day.slice(5) : ''}</div>
+                    <div class="an-bar-value">${row.sent}</div>
+                </div>`).reverse().join('');
+        }
+
+        // ── Campaign breakdown table ──────────────────────────────
+        const cmps = d.campaigns || [];
+        if (cmps.length) {
+            document.getElementById('an-cmp-wrap').style.display = 'block';
+            document.getElementById('an-cmp-body').innerHTML = cmps.map(c => {
+                const sc = c.status === 'active' ? 'var(--green)' : 'var(--orange)';
+                return `<tr>
+                    <td>${esc(c.name)}</td>
+                    <td>${c.mode}</td>
+                    <td>${c.total_leads}</td>
+                    <td style="color:var(--green)">${c.sent}</td>
+                    <td style="color:var(--red)">${c.failed}</td>
+                    <td style="color:var(--orange)">${c.pending}</td>
+                    <td><span style="color:${sc}">${c.status}</span></td>
+                </tr>`;
+            }).join('');
+        }
+
+        // ── Scheduler ─────────────────────────────────────────────
+        const sr = await fetch('/api/scheduler/status');
+        const sd = await sr.json();
+        const sched = sd.scheduler || {};
+        const schedBody = document.getElementById('an-scheduler-body');
+        if (sched.running && sched.jobs && sched.jobs.length) {
+            const next = sched.jobs[0].next_run;
+            schedBody.innerHTML = `<span style="color:var(--green)">● Running</span> &nbsp; Next auto-trigger: <strong>${next ? new Date(next).toLocaleString() : '—'}</strong>`;
+        } else {
+            schedBody.innerHTML = `<span style="color:var(--text-faint)">● Stopped</span>`;
+        }
+    } catch(e) {
+        document.getElementById('an-stats').innerHTML = '<div style="color:var(--red);font-size:0.82rem">Failed to load analytics</div>';
+    }
+}
+
+async function updateSchedulerInterval() {
+    const hours = parseInt(document.getElementById('scheduler-hours').value) || 6;
+    try {
+        await fetch('/api/scheduler/interval', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ hours })
+        });
+        showToast(`Scheduler updated — every ${hours}h`);
+        loadAnalytics();
+    } catch(e) { showToast('Error', true); }
+}
