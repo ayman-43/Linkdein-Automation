@@ -415,6 +415,209 @@ class LinkedInBrowser:
         return {"sent": sent, "failed": failed, "total": total, "results": results}
 
     # ─────────────────────────────────────────────
+    # Scraping: Existing connections
+    # ─────────────────────────────────────────────
+
+    async def scrape_my_connections(self, max_pages=5):
+        """
+        Scrape the logged-in user's existing LinkedIn connections.
+        Navigates to 'My Network > Connections' and extracts name, title, 
+        company, and profile URL for each connection.
+
+        Args:
+            max_pages: How many pages of connections to scroll/scrape (each ~10-40 people).
+
+        Returns:
+            List of dicts with keys: name, title, company, linkedin_url, connection_status
+        """
+        if not self.is_logged_in:
+            print("Not logged in -- cannot scrape connections.")
+            return []
+
+        leads = []
+        seen_urls = set()
+
+        try:
+            await self.page.goto(
+                f"{LINKEDIN_BASE}/mynetwork/invite-connect/connections/",
+                wait_until="domcontentloaded",
+                timeout=20000,
+            )
+            await self._random_wait(3000, 5000)
+
+            for page_num in range(max_pages):
+                print(f"[Scrape] Scrolling connections page {page_num + 1}/{max_pages}...")
+
+                # Scroll down to load more cards
+                for _ in range(3):
+                    await self.page.evaluate("window.scrollBy(0, window.innerHeight)")
+                    await self._random_wait(1500, 3000)
+
+                # Extract connection cards
+                cards = self.page.locator('li.mn-connection-card')
+                count = await cards.count()
+
+                for i in range(count):
+                    try:
+                        card = cards.nth(i)
+
+                        # Name
+                        name_el = card.locator('span.mn-connection-card__name').first
+                        name = (await name_el.text_content()).strip() if await name_el.count() > 0 else ""
+
+                        # Title / occupation
+                        title_el = card.locator('span.mn-connection-card__occupation').first
+                        occupation = (await title_el.text_content()).strip() if await title_el.count() > 0 else ""
+
+                        # Profile URL
+                        link_el = card.locator('a[href*="/in/"]').first
+                        href = await link_el.get_attribute('href') if await link_el.count() > 0 else ""
+                        if href and not href.startswith("http"):
+                            href = LINKEDIN_BASE + href
+
+                        if not name or href in seen_urls:
+                            continue
+                        seen_urls.add(href)
+
+                        # Split occupation into title + company if possible
+                        title = occupation
+                        company = ""
+                        if " at " in occupation:
+                            parts = occupation.split(" at ", 1)
+                            title = parts[0].strip()
+                            company = parts[1].strip()
+
+                        leads.append({
+                            "name": name,
+                            "title": title,
+                            "company": company,
+                            "linkedin_url": href,
+                            "connection_status": "connection",  # they are already connected
+                        })
+                    except Exception:
+                        continue
+
+                # Check if there is a "Show more" button
+                show_more = self.page.locator('button:has-text("Show more results")').first
+                if await show_more.count() > 0 and await show_more.is_visible():
+                    await show_more.click()
+                    await self._random_wait(2000, 4000)
+                else:
+                    break  # no more pages
+
+            print(f"[Scrape] Found {len(leads)} existing connections.")
+
+        except Exception as e:
+            print(f"[Scrape] Error scraping connections: {e}")
+
+        return leads
+
+    # ─────────────────────────────────────────────
+    # Scraping: Discover new prospects via search
+    # ─────────────────────────────────────────────
+
+    async def scrape_prospects(self, keywords, max_pages=3):
+        """
+        Search LinkedIn People with keywords and extract profile cards.
+        Only returns people you are NOT already connected with.
+
+        Args:
+            keywords: Search query, e.g. "SaaS founder", "Data Engineer", "Product Manager fintech"
+            max_pages: How many search result pages to scrape (each has ~10 results).
+
+        Returns:
+            List of dicts with keys: name, title, company, linkedin_url, connection_status
+        """
+        if not self.is_logged_in:
+            print("Not logged in -- cannot search prospects.")
+            return []
+
+        leads = []
+        seen_urls = set()
+
+        try:
+            for page_num in range(1, max_pages + 1):
+                encoded = keywords.replace(" ", "%20")
+                url = f"{LINKEDIN_BASE}/search/results/people/?keywords={encoded}&page={page_num}"
+
+                print(f"[Scrape] Searching '{keywords}' - page {page_num}/{max_pages}...")
+                await self.page.goto(url, wait_until="domcontentloaded", timeout=20000)
+                await self._random_wait(3000, 5000)
+
+                # Scroll to load all results
+                for _ in range(3):
+                    await self.page.evaluate("window.scrollBy(0, window.innerHeight)")
+                    await self._random_wait(1000, 2000)
+
+                # Extract result cards
+                cards = self.page.locator('li.reusable-search__result-container')
+                count = await cards.count()
+
+                if count == 0:
+                    print(f"[Scrape] No more results on page {page_num}. Stopping.")
+                    break
+
+                for i in range(count):
+                    try:
+                        card = cards.nth(i)
+
+                        # Skip people who are already connected (look for "Message" button instead of "Connect")
+                        message_btn = card.locator('button:has-text("Message")').first
+                        if await message_btn.count() > 0:
+                            continue  # already connected, skip
+
+                        # Name
+                        name_el = card.locator('span[aria-hidden="true"]').first
+                        name = (await name_el.text_content()).strip() if await name_el.count() > 0 else ""
+
+                        # Skip "LinkedIn Member" (private profiles)
+                        if not name or "LinkedIn Member" in name:
+                            continue
+
+                        # Profile URL
+                        link_el = card.locator('a[href*="/in/"]').first
+                        href = await link_el.get_attribute('href') if await link_el.count() > 0 else ""
+                        if href and not href.startswith("http"):
+                            href = LINKEDIN_BASE + href
+                        # Clean tracking params
+                        if "?" in href:
+                            href = href.split("?")[0]
+
+                        if href in seen_urls:
+                            continue
+                        seen_urls.add(href)
+
+                        # Title
+                        title_el = card.locator('div.entity-result__primary-subtitle').first
+                        title = (await title_el.text_content()).strip() if await title_el.count() > 0 else ""
+
+                        # Company (secondary subtitle)
+                        company_el = card.locator('div.entity-result__secondary-subtitle').first
+                        company = (await company_el.text_content()).strip() if await company_el.count() > 0 else ""
+
+                        leads.append({
+                            "name": name,
+                            "title": title,
+                            "company": company,
+                            "linkedin_url": href,
+                            "connection_status": "prospect",
+                        })
+                    except Exception:
+                        continue
+
+                # Human-like delay between pages
+                delay = random.randint(MIN_DELAY_BETWEEN_ACTIONS, MAX_DELAY_BETWEEN_ACTIONS)
+                print(f"[Scrape] Anti-detection pause ({delay}s) before next page...")
+                await self.page.wait_for_timeout(delay * 1000)
+
+            print(f"[Scrape] Found {len(leads)} new prospects for '{keywords}'.")
+
+        except Exception as e:
+            print(f"[Scrape] Error scraping prospects: {e}")
+
+        return leads
+
+    # ─────────────────────────────────────────────
     # Helpers
     # ─────────────────────────────────────────────
 
